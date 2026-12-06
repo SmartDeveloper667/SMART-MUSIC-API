@@ -77,19 +77,33 @@ docker compose logs -f smart-music-api
 
 A PO token is not a universal bypass. If YouTube blocks the hosting IP, requires sign-in, or changes its extraction flow, requests can still fail. Do not expose port 4416 to the public internet.
 
-## Deploying on Railway / Render / VPS
+## Deploying on Railway
 
-This repository includes a Dockerfile. For a platform that supports only one service, the API container alone will not have a PO-token sidecar unless you also deploy the BgUtils provider and set `YTDLP_POT_PROVIDER_URL` to its private internal address. Use Docker Compose on a VPS for the simplest all-in-one deployment. Never make the provider's unauthenticated port public.
+Railway does not run this `docker-compose.yml` as one production service. Create two separate Railway services in the same project:
 
-Set these environment variables:
+1. **PO Token provider:** add a service using the Docker image `brainicism/bgutil-ytdlp-pot-provider:2.0.2`. Do not generate a public domain for it. Railway private networking is used for service-to-service access.
+2. **SMART MUSIC API:** add a service from this GitHub repository and branch `main`. Railway will detect the root `Dockerfile` and build it.
 
-| Variable | Default | Description |
-|---|---|---|
-| `API_KEY` | empty | If set, required in `X-API-Key` |
-| `YTDLP_POT_PROVIDER_URL` | `http://bgutil-provider:4416` | Internal provider URL |
-| `YOUTUBE_COOKIES_FILE` | `/app/data/cookies.txt` | Optional cookies path |
-| `MAX_DOWNLOAD_MB` | `250` | Maximum accepted download size |
-| `API_PORT` | `8000` | Host port in Compose |
+In the API service's Variables tab, set:
+
+```env
+API_KEY=replace-with-a-long-random-secret
+YTDLP_POT_PROVIDER_URL=http://YOUR-POT-SERVICE.railway.internal:4416
+MAX_DOWNLOAD_MB=250
+```
+
+Replace `YOUR-POT-SERVICE` with the provider service's Railway private DNS name. The API service uses Railway's injected `PORT` variable automatically. Generate a public domain only for the **SMART MUSIC API** service.
+
+Optional cookies: add `YOUTUBE_COOKIES_B64` as a Railway variable containing the base64-encoded contents of your own Netscape-format cookies file. Keep it secret and never commit it to GitHub. Cookies are not required for every video, and they do not guarantee that YouTube will allow the request.
+
+After both services are deployed, open the API service's public domain and check `/health`, then `/docs`. Use the `X-API-Key` header for protected endpoints.
+
+Official Railway guidance: Compose services must be created as separate Railway services; Docker image services and GitHub/Dockerfile services are configured separately. See Railway's [Docker Compose deployment guide](https://railway.com/guides/docker-compose) and [service documentation](https://docs.railway.com/services).
+
+## Deploying on Render / VPS
+
+The root Dockerfile can be used on a Docker-capable host. For a VPS, use `docker compose up -d --build`; this starts both the API and private PO Token provider. For Render or another platform, deploy the API and provider as separate services and set `YTDLP_POT_PROVIDER_URL` to a private provider address. Do not expose port 4416 publicly.
+
 
 ## Compatibility
 
