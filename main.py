@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import base64
 import hmac
+import logging
 import os
+import re
 import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -16,9 +19,53 @@ from starlette.background import BackgroundTask
 APP_NAME = "SMART MUSIC API"
 API_KEY = os.getenv("API_KEY", "").strip()
 COOKIES_FILE = Path(os.getenv("YOUTUBE_COOKIES_FILE", "/app/cookies.txt"))
-POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-provider:4416").rstrip("/")
+POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-ytdlp-pot-provider.railway.internal:4416").strip().rstrip("/")
 MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "250"))
 MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("smart-music")
+
+_SECRET_PATTERNS = [
+    re.compile(r"(?i)(po[_-]?token|visitor[_-]?data|cookie|authorization|sapisid|__secure-[\w-]+|sid|hsid|ssid|apisid|api[_-]?key)(\"?\s*[=:]\s*\"?)[^\s,;&\"']+"),
+    re.compile(r"(?i)([?&](?:pot|sig|signature|key|token)=)[^&\s]+"),
+]
+
+
+def redact(text: str) -> str:
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(lambda m: m.group(1) + (m.group(2) if m.lastindex and m.lastindex >= 2 else "") + "[REDACTED]", text)
+    return text
+
+
+class YtdlpLogger:
+    """Routes yt-dlp messages into our logging with secrets redacted."""
+
+    def debug(self, msg: str) -> None:
+        if msg.startswith("[debug] "):
+            return
+        if "pot" in msg.lower() or "bgutil" in msg.lower():
+            log.info("yt-dlp: %s", redact(msg))
+
+    def info(self, msg: str) -> None:
+        pass
+
+    def warning(self, msg: str) -> None:
+        log.warning("yt-dlp: %s", redact(msg))
+
+    def error(self, msg: str) -> None:
+        log.error("yt-dlp: %s", redact(msg))
+
+
+def check_pot_provider(timeout: float = 3.0) -> dict[str, Any]:
+    """Ping the bgutil provider over the private network; never raises."""
+    try:
+        with urllib.request.urlopen(POT_PROVIDER_URL + "/ping", timeout=timeout) as resp:
+            return {"reachable": resp.status == 200}
+    except Exception as exc:
+        log.warning("PO token provider unreachable at %s: %s", POT_PROVIDER_URL, type(exc).__name__)
+        return {"reachable": False, "error": type(exc).__name__}
+
 
 app = FastAPI(
     title=APP_NAME,
@@ -53,6 +100,8 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
         "extractor_retries": 2,
         "cachedir": False,
         "format": "bestaudio/best" if audio_only else "best[height<=1080]/best",
+        "logger": YtdlpLogger(),
+        "live_from_start": False,
         "outtmpl": output or "%(title).120B-%(id)s.%(ext)s",
         "overwrites": False,
         "restrictfilenames": True,
@@ -74,6 +123,7 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
             temp_cookie_path.write_bytes(decoded)
             opts["cookiefile"] = str(temp_cookie_path)
         except Exception as exc:
+            log.error("YOUTUBE_COOKIES_B64 could not be decoded; continuing without cookies")
             raise HTTPException(status_code=500, detail="YOUTUBE_COOKIES_B64 is not valid base64") from exc
     if download and audio_only:
         opts["format"] = "bestaudio/best"
@@ -91,7 +141,8 @@ def extract(url: str, *, download: bool = False, audio_only: bool = False, outpu
     except HTTPException:
         raise
     except Exception as exc:
-        message = str(exc)
+        message = redact(str(exc))
+        log.warning("extraction failed: %s", message[:300])
         if "Sign in to confirm" in message or "bot" in message.lower():
             raise HTTPException(status_code=502, detail="YouTube bot check blocked this server. Check cookies and PO-token provider, or try another permitted network.") from exc
         if "Private video" in message:
@@ -131,7 +182,13 @@ def root() -> dict[str, Any]:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "service": APP_NAME, "yt_dlp_version": yt_dlp.version.__version__}
+    return {
+        "status": "ok",
+        "service": APP_NAME,
+        "yt_dlp_version": yt_dlp.version.__version__,
+        "pot_provider": check_pot_provider(),
+        "cookies": COOKIES_FILE.is_file() or bool(os.getenv("YOUTUBE_COOKIES_B64", "").strip()),
+    }
 
 
 @app.get("/info")
@@ -187,3 +244,9 @@ def download(
     except Exception:
         __import__("shutil").rmtree(persistent_dir, ignore_errors=True)
         raise
+
+
+@app.on_event("startup")
+def log_startup() -> None:
+    state = check_pot_provider()
+    log.info("PO token provider %s reachable=%s", POT_PROVIDER_URL, state["reachable"])

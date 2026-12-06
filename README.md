@@ -88,7 +88,7 @@ In the API service's Variables tab, set:
 
 ```env
 API_KEY=replace-with-a-long-random-secret
-YTDLP_POT_PROVIDER_URL=http://YOUR-POT-SERVICE.railway.internal:4416
+YTDLP_POT_PROVIDER_URL=http://bgutil-ytdlp-pot-provider.railway.internal:4416
 MAX_DOWNLOAD_MB=250
 ```
 
