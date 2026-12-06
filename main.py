@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hmac
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -164,11 +163,8 @@ def download(
     x_api_key: str | None = Header(default=None),
 ) -> FileResponse:
     authorize(x_api_key)
-    suffix = ".%(ext)s"
-    with tempfile.TemporaryDirectory(prefix="smart-music-") as temp_dir:
-        template = str(Path(temp_dir) / "%(title).100B-%(id)s" + Path(suffix))
-        # Download to a persistent temporary directory; response cleanup removes it afterwards.
-        persistent_dir = tempfile.mkdtemp(prefix="smart-music-file-")
+    # Keep the file until the response has been sent, then remove its temporary directory.
+    persistent_dir = tempfile.mkdtemp(prefix="smart-music-file-")
     output = str(Path(persistent_dir) / "%(title).100B-%(id)s.%(ext)s")
     try:
         info_data = extract(validate_url(url), download=True, audio_only=(type == "audio"), output=output)
