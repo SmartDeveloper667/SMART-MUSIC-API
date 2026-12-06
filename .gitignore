@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+data/
+cookies.txt
+*.pyc
+__pycache__/
+.venv/
+venv/
+.pytest_cache/
+.coverage
