@@ -1,0 +1,22 @@
+services:
+  bgutil-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    init: true
+    restart: unless-stopped
+    # Internal Compose network only. Do not publish port 4416 publicly.
+
+  smart-music-api:
+    build: .
+    container_name: smart-music-api
+    restart: unless-stopped
+    depends_on:
+      - bgutil-provider
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      API_KEY: ${API_KEY:-}
+      YTDLP_POT_PROVIDER_URL: http://bgutil-provider:4416
+      YOUTUBE_COOKIES_FILE: /app/data/cookies.txt
+      MAX_DOWNLOAD_MB: ${MAX_DOWNLOAD_MB:-250}
+    volumes:
+      - ./data:/app/data:ro
