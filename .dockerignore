@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+data
+cookies.txt
+__pycache__
+*.pyc
+.venv
+venv
