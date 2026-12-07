@@ -19,7 +19,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN python -m pip install --upgrade pip && pip install -r requirements.txt
 
-COPY main.py .
+COPY main.py key_manager_bot.py .
 RUN mkdir -p /app/data && useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
 USER appuser
