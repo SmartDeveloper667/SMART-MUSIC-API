@@ -106,6 +106,8 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
         "overwrites": False,
         "restrictfilenames": True,
         "max_filesize": MAX_DOWNLOAD_BYTES,
+        "js_runtimes": {"node": {}},
+        "remote_components": ["ejs:github"],
         "extractor_args": {
             "youtube": {"player_client": ["mweb", "tv", "web_safari"]},
             "youtubepot-bgutilhttp": {"base_url": [POT_PROVIDER_URL]},
