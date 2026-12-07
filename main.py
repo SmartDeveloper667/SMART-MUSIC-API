@@ -85,11 +85,72 @@ def authorize(x_api_key: str | None, api_key: str | None = None) -> None:
 
 
 def validate_url(url: str) -> str:
-    parsed = urlparse(url.strip())
-    host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not any(host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS):
-        raise HTTPException(status_code=400, detail="Only HTTPS YouTube URLs are supported")
-    return url.strip()
+    """
+    Accept either an 11-character YouTube video ID or a supported YouTube URL.
+    The Telegram bot commonly sends bare IDs, so normalize those to watch URLs
+    before passing them to yt-dlp.
+    """
+    value = (url or "").strip()
+    if not value:
+        raise HTTPException(status_code=400, detail="Missing YouTube URL or video ID")
+
+    # YouTube video IDs use exactly 11 URL-safe characters.
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", value):
+        return f"https://www.youtube.com/watch?v={value}"
+
+    try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid YouTube URL") from exc
+
+    allowed_host = any(host == h or host.endswith("." + h) for h in YOUTUBE_HOSTS)
+    if parsed.scheme.lower() != "https" or not allowed_host:
+        raise HTTPException(status_code=400, detail="Provide an 11-character YouTube video ID or an HTTPS YouTube URL")
+
+    video_id = None
+    if host in {"youtu.be", "www.youtu.be"}:
+        video_id = parsed.path.strip("/").split("/")[0]
+    else:
+        video_id = __import__("urllib.parse", fromlist=["parse_qs"]).parse_qs(parsed.query).get("v", [None])[0]
+        if not video_id:
+            parts = [part for part in parsed.path.split("/") if part]
+            if len(parts) >= 2 and parts[0] in {"shorts", "embed", "live", "v"}:
+                video_id = parts[1]
+
+    if not video_id or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        raise HTTPException(status_code=400, detail="Could not find a valid 11-character YouTube video ID in the URL")
+
+    return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def _redact_access_path(path: str) -> str:
+    """Remove credentials from query strings before Uvicorn writes access logs."""
+    try:
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+        parts = urlsplit(path)
+        secret_names = {"api_key", "key", "token", "access_token", "authorization"}
+        query = [
+            (key, "[REDACTED]" if key.lower() in secret_names else value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        ]
+        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    except Exception:
+        return "[request path redacted]"
+
+
+class AccessLogRedactionFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            safe_args = list(args)
+            safe_args[2] = _redact_access_path(str(safe_args[2]))
+            record.args = tuple(safe_args)
+        return True
+
+
+# Legacy clients may still send api_key in the query string. Never write it to logs.
+logging.getLogger("uvicorn.access").addFilter(AccessLogRedactionFilter())
 
 
 def build_options(*, download: bool = False, audio_only: bool = False, output: str | None = None) -> dict[str, Any]:
