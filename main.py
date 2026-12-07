@@ -6,6 +6,7 @@ import hashlib
 import secrets
 import sqlite3
 import uuid
+from contextlib import contextmanager
 import logging
 import os
 import re
@@ -82,7 +83,8 @@ app = FastAPI(
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
 
 
-def _db() -> sqlite3.Connection:
+@contextmanager
+def _db():
     API_KEYS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(API_KEYS_DB_PATH), timeout=10)
     conn.row_factory = sqlite3.Row
@@ -91,7 +93,14 @@ def _db() -> sqlite3.Connection:
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked INTEGER NOT NULL DEFAULT 0
     )""")
     conn.commit()
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def _key_hash(value: str) -> str:
