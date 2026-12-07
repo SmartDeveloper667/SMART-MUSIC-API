@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import base64
 import hmac
+import hashlib
+import secrets
+import sqlite3
+import uuid
 import logging
 import os
 import re
@@ -18,6 +22,8 @@ from starlette.background import BackgroundTask
 
 APP_NAME = "SMART MUSIC API"
 API_KEY = os.getenv("API_KEY", "").strip()
+KEY_MANAGER_ADMIN_TOKEN = os.getenv("KEY_MANAGER_ADMIN_TOKEN", "").strip()
+API_KEYS_DB_PATH = Path(os.getenv("API_KEYS_DB_PATH", "/data/api_keys.db"))
 COOKIES_FILE = Path(os.getenv("YOUTUBE_COOKIES_FILE", "/app/cookies.txt"))
 POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-ytdlp-pot-provider.railway.internal:4416").strip().rstrip("/")
 MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "250"))
@@ -76,11 +82,44 @@ app = FastAPI(
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
 
 
+def _db() -> sqlite3.Connection:
+    API_KEYS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(API_KEYS_DB_PATH), timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("""CREATE TABLE IF NOT EXISTS api_keys (
+        id TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked INTEGER NOT NULL DEFAULT 0
+    )""")
+    conn.commit()
+    return conn
+
+
+def _key_hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _is_managed_key_valid(value: str) -> bool:
+    if not value:
+        return False
+    with _db() as conn:
+        rows = conn.execute("SELECT key_hash FROM api_keys WHERE revoked=0").fetchall()
+    digest = _key_hash(value)
+    return any(hmac.compare_digest(digest, row["key_hash"]) for row in rows)
+
+
+def _require_admin(token: str | None) -> None:
+    if not KEY_MANAGER_ADMIN_TOKEN or not token or not hmac.compare_digest(token, KEY_MANAGER_ADMIN_TOKEN):
+        raise HTTPException(status_code=403, detail="Key manager admin authentication failed")
+
+
 def authorize(x_api_key: str | None, api_key: str | None = None) -> None:
-    # Backward compatibility for legacy clients sending ?api_key=...
-    # New clients should use the X-API-Key header to avoid exposing keys in URLs.
+    # Legacy key remains valid; newly generated keys are checked against the persistent registry.
     supplied_key = x_api_key or api_key or ""
-    if API_KEY and not hmac.compare_digest(supplied_key, API_KEY):
+    if API_KEY and hmac.compare_digest(supplied_key, API_KEY):
+        return
+    if _is_managed_key_valid(supplied_key):
+        return
+    if API_KEY:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
@@ -327,6 +366,45 @@ def health() -> dict[str, Any]:
         "pot_provider": check_pot_provider(),
         "cookies": COOKIES_FILE.is_file() or bool(os.getenv("YOUTUBE_COOKIES_B64", "").strip()),
     }
+
+
+@app.post("/admin/keys")
+def admin_create_key(payload: dict[str, Any], x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _require_admin(x_key_manager_token)
+    label = str(payload.get("label") or "Telegram key").strip()[:80] or "Telegram key"
+    key = "smk_" + secrets.token_urlsafe(32)
+    key_id = uuid.uuid4().hex[:12]
+    with _db() as conn:
+        conn.execute("INSERT INTO api_keys (id, key_hash, label) VALUES (?, ?, ?)", (key_id, _key_hash(key), label))
+    return {"status": "ok", "id": key_id, "label": label, "api_key": key}
+
+
+@app.get("/admin/keys")
+def admin_list_keys(x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _require_admin(x_key_manager_token)
+    with _db() as conn:
+        rows = conn.execute("SELECT id, label, created_at, revoked FROM api_keys ORDER BY created_at DESC").fetchall()
+    return {"status": "ok", "keys": [dict(row) for row in rows]}
+
+
+@app.delete("/admin/keys/{key_id}")
+def admin_revoke_key(key_id: str, x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _require_admin(x_key_manager_token)
+    with _db() as conn:
+        cur = conn.execute("UPDATE api_keys SET revoked=1 WHERE id=? AND revoked=0", (key_id,))
+        conn.commit()
+    if not cur.rowcount:
+        raise HTTPException(status_code=404, detail="Active key ID not found")
+    return {"status": "ok", "revoked": key_id}
+
+
+@app.delete("/admin/keys")
+def admin_revoke_all_keys(x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
+    _require_admin(x_key_manager_token)
+    with _db() as conn:
+        cur = conn.execute("UPDATE api_keys SET revoked=1 WHERE revoked=0")
+        conn.commit()
+    return {"status": "ok", "revoked_count": cur.rowcount}
 
 
 @app.get("/info")
