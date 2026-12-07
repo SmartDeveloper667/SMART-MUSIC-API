@@ -76,8 +76,11 @@ app = FastAPI(
 YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
 
 
-def authorize(x_api_key: str | None) -> None:
-    if API_KEY and not hmac.compare_digest(x_api_key or "", API_KEY):
+def authorize(x_api_key: str | None, api_key: str | None = None) -> None:
+    # Backward compatibility for legacy clients sending ?api_key=...
+    # New clients should use the X-API-Key header to avoid exposing keys in URLs.
+    supplied_key = x_api_key or api_key or ""
+    if API_KEY and not hmac.compare_digest(supplied_key, API_KEY):
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
@@ -194,8 +197,12 @@ def health() -> dict[str, Any]:
 
 
 @app.get("/info")
-def info(url: str = Query(..., min_length=8, max_length=2048), x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
-    authorize(x_api_key)
+def info(
+    url: str = Query(..., min_length=8, max_length=2048),
+    x_api_key: str | None = Header(default=None),
+    api_key: str | None = Query(default=None),
+) -> dict[str, Any]:
+    authorize(x_api_key, api_key)
     return media_payload(extract(validate_url(url)))
 
 
@@ -204,8 +211,9 @@ def stream(
     url: str = Query(..., min_length=8, max_length=2048),
     type: str = Query(default="audio", pattern="^(audio|video)$"),
     x_api_key: str | None = Header(default=None),
+    api_key: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    authorize(x_api_key)
+    authorize(x_api_key, api_key)
     data = media_payload(extract(validate_url(url), audio_only=(type == "audio")))
     selected = data["audio_url"] if type == "audio" else data["video_url"]
     if not selected and data["requested_formats"]:
@@ -220,8 +228,9 @@ def download(
     url: str = Query(..., min_length=8, max_length=2048),
     type: str = Query(default="audio", pattern="^(audio|video)$"),
     x_api_key: str | None = Header(default=None),
+    api_key: str | None = Query(default=None),
 ) -> FileResponse:
-    authorize(x_api_key)
+    authorize(x_api_key, api_key)
     # Keep the file until the response has been sent, then remove its temporary directory.
     persistent_dir = tempfile.mkdtemp(prefix="smart-music-file-")
     output = str(Path(persistent_dir) / "%(title).100B-%(id)s.%(ext)s")
