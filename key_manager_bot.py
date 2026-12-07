@@ -1,5 +1,6 @@
 import os
 import logging
+import html
 import httpx
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -44,7 +45,7 @@ async def generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         data = await api("POST", "/admin/keys", json={"label": label})
         await update.effective_message.reply_text(
             "✅ API key created. Save it now; it is shown only once.\n"
-            f"ID: {data['id']}\nLabel: {data['label']}\n\n"
+            f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
             f"<code>{data['api_key']}</code>",
             parse_mode="HTML"
         )
