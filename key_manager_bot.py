@@ -115,18 +115,23 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.effective_message.reply_text("❌ API is unreachable.")
 
 
-def main():
+def build_application():
     if not BOT_TOKEN or not ADMIN_TOKEN:
         raise RuntimeError("Set KEY_MANAGER_BOT_TOKEN and KEY_MANAGER_ADMIN_TOKEN")
-    app = Application.builder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("generate", generate))
-    app.add_handler(CommandHandler("mykeys", mykeys))
-    app.add_handler(CommandHandler("delete", delete_key))
-    app.add_handler(CommandHandler("deleteall", delete_all))
-    app.add_handler(CommandHandler("status", status))
+    application = Application.builder().token(BOT_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("generate", generate))
+    application.add_handler(CommandHandler("mykeys", mykeys))
+    application.add_handler(CommandHandler("delete", delete_key))
+    application.add_handler(CommandHandler("deleteall", delete_all))
+    application.add_handler(CommandHandler("status", status))
+    return application
+
+
+def main():
+    application = build_application()
     log.info("SMART API KEY MANAGER starting")
-    app.run_polling()
+    application.run_polling()
 
 
 if __name__ == "__main__":
