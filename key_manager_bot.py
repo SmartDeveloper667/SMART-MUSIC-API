@@ -93,10 +93,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         help_text += "\n⚠️ /deleteall and admin controls are Owner-only."
     help_text += (
-        "\\n\\n👑 OWNER ID: 9256807263"
-        "\\n🌸 SMART BOY • SMART MUSIC"
+        "\n\n👑 OWNER ID: 9256807263"
+        "\n👤 OWNER: @SMART_OPll"
+        "\n🌸 SMART BOY • SMART MUSIC"
     )
     keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll")],
         [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT")],
         [InlineKeyboardButton("📢 OFFICIAL CHANNEL", url="https://t.me/GIRLS_BOYS_DP_STYLISH")],
     ])
