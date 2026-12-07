@@ -153,7 +153,36 @@ class AccessLogRedactionFilter(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(AccessLogRedactionFilter())
 
 
-def build_options(*, download: bool = False, audio_only: bool = False, output: str | None = None) -> dict[str, Any]:
+# Ordered player-client sets. Each set is tried in turn when the previous one yields no usable
+# formats (e.g. SABR-only responses where mweb/web formats have no URL). All names are clients
+# supported by yt-dlp; android_vr needs no PO token, the others use the bgutil provider.
+CLIENT_CHAINS: list[list[str]] = [
+    ["mweb", "tv", "web_safari"],
+    ["tv", "web_safari"],
+    ["android_vr"],
+    ["web_embedded", "tv_simply"],
+    ["default"],
+]
+_custom_clients = [c.strip() for c in os.getenv("YTDLP_PLAYER_CLIENTS", "").split(",") if c.strip()]
+if _custom_clients:
+    CLIENT_CHAINS.insert(0, _custom_clients)
+
+AUDIO_FORMAT = "bestaudio[vcodec=none]/bestaudio/best"
+# Prefer a single combined stream (no merge needed), then best video+audio, then anything.
+VIDEO_FORMAT = "best[height<=1080][vcodec!=none][acodec!=none]/bv*[height<=1080]+ba/best[height<=1080]/bv*+ba/best"
+
+NO_FORMAT_MARKERS = (
+    "requested format is not available",
+    "no video formats found",
+    "no formats found",
+    "only images are available",
+    "sabr",
+    "missing a url",
+    "po token",
+)
+
+
+def build_options(*, download: bool = False, audio_only: bool = False, output: str | None = None, clients: list[str] | None = None) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -163,7 +192,7 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
         "fragment_retries": 2,
         "extractor_retries": 2,
         "cachedir": False,
-        "format": "bestaudio/best" if audio_only else "best[height<=1080]/best",
+        "format": AUDIO_FORMAT if audio_only else VIDEO_FORMAT,
         "logger": YtdlpLogger(),
         "live_from_start": False,
         "outtmpl": output or "%(title).120B-%(id)s.%(ext)s",
@@ -173,7 +202,7 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
         "js_runtimes": {"node": {}},
         "remote_components": ["ejs:github"],
         "extractor_args": {
-            "youtube": {"player_client": ["mweb", "tv", "web_safari"]},
+            "youtube": {"player_client": clients or CLIENT_CHAINS[0]},
             "youtubepot-bgutilhttp": {"base_url": [POT_PROVIDER_URL]},
         },
     }
@@ -192,35 +221,78 @@ def build_options(*, download: bool = False, audio_only: bool = False, output: s
             log.error("YOUTUBE_COOKIES_B64 could not be decoded; continuing without cookies")
             raise HTTPException(status_code=500, detail="YOUTUBE_COOKIES_B64 is not valid base64") from exc
     if download and audio_only:
-        opts["format"] = "bestaudio/best"
         opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}]
     return opts
 
 
+def _usable(info: dict[str, Any], audio_only: bool, download: bool) -> bool:
+    if download:
+        return True  # yt-dlp already selected and fetched a format
+    pool = info.get("requested_formats") or info.get("formats") or []
+    if info.get("url") and not pool:
+        return True
+    for f in pool:
+        if not f.get("url"):
+            continue
+        if audio_only and f.get("acodec") not in (None, "none"):
+            return True
+        if not audio_only and f.get("vcodec") not in (None, "none"):
+            return True
+    return False
+
+
 def extract(url: str, *, download: bool = False, audio_only: bool = False, output: str | None = None) -> dict[str, Any]:
-    try:
-        with yt_dlp.YoutubeDL(build_options(download=download, audio_only=audio_only, output=output)) as ydl:
-            info = ydl.extract_info(url, download=download)
+    kind = "audio" if audio_only else "video"
+    last_message = ""
+    for clients in CLIENT_CHAINS:
+        label = "+".join(clients)
+        try:
+            with yt_dlp.YoutubeDL(build_options(download=download, audio_only=audio_only, output=output, clients=clients)) as ydl:
+                info = ydl.extract_info(url, download=download)
             if not info:
-                raise HTTPException(status_code=502, detail="yt-dlp returned no media information")
+                last_message = "yt-dlp returned no media information"
+                continue
+            if not _usable(info, audio_only, download):
+                last_message = f"no usable {kind} formats from client(s) {label}"
+                log.warning("%s; trying next client set", last_message)
+                continue
+            if download and len(CLIENT_CHAINS) > 1:
+                info["_smart_clients"] = label
             return info
-    except HTTPException:
-        raise
-    except Exception as exc:
-        message = redact(str(exc))
-        log.warning("extraction failed: %s", message[:300])
-        if "Sign in to confirm" in message or "bot" in message.lower():
-            raise HTTPException(status_code=502, detail="YouTube bot check blocked this server. Check cookies and PO-token provider, or try another permitted network.") from exc
-        if "Private video" in message:
-            raise HTTPException(status_code=403, detail="This video is private or unavailable to this server") from exc
-        raise HTTPException(status_code=502, detail=f"YouTube extraction failed: {message[:350]}") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            message = redact(str(exc))
+            last_message = message
+            lowered = message.lower()
+            log.warning("extraction with client(s) %s failed: %s", label, message[:300])
+            if "private video" in lowered:
+                raise HTTPException(status_code=403, detail="This video is private or unavailable to this server") from exc
+            if "video unavailable" in lowered or "this video is not available" in lowered:
+                raise HTTPException(status_code=404, detail="This video is unavailable") from exc
+            if "exceeds" in lowered and "max" in lowered:
+                raise HTTPException(status_code=413, detail=f"Download exceeds {MAX_DOWNLOAD_MB} MB limit") from exc
+            # Any other failure (bot check, SABR, missing format/URL) may be client specific: retry.
+            continue
+    lowered = last_message.lower()
+    if "sign in to confirm" in lowered or "bot" in lowered:
+        raise HTTPException(status_code=502, detail="YouTube bot check blocked this server on every player client. Check the PO-token provider, or configure cookies as a fallback.")
+    if any(m in lowered for m in NO_FORMAT_MARKERS) or "no usable" in lowered:
+        raise HTTPException(status_code=502, detail=f"No usable {kind} format is available for this video (tried clients: {', '.join('+'.join(c) for c in CLIENT_CHAINS)}). YouTube may be serving SABR-only streams; check the PO-token provider or configure cookies.")
+    raise HTTPException(status_code=502, detail=f"YouTube extraction failed: {last_message[:350]}")
 
 
 def media_payload(info: dict[str, Any]) -> dict[str, Any]:
     requested = info.get("requested_formats") or []
     formats = info.get("formats") or []
-    audio = next((f for f in formats if f.get("acodec") not in (None, "none") and f.get("url")), None)
-    video = next((f for f in formats if f.get("vcodec") not in (None, "none") and f.get("url")), None)
+    with_url = [f for f in formats if f.get("url")]
+    has_a = lambda f: f.get("acodec") not in (None, "none")
+    has_v = lambda f: f.get("vcodec") not in (None, "none")
+    audio_only = sorted((f for f in with_url if has_a(f) and not has_v(f)), key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
+    combined = sorted((f for f in with_url if has_a(f) and has_v(f)), key=lambda f: f.get("height") or 0, reverse=True)
+    video_pool = sorted((f for f in with_url if has_v(f)), key=lambda f: (has_a(f), f.get("height") or 0), reverse=True)
+    audio = (audio_only or combined or [None])[0]
+    video = (video_pool or [None])[0]
     return {
         "id": info.get("id"),
         "title": info.get("title"),
