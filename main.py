@@ -486,12 +486,15 @@ async def log_startup() -> None:
     state = check_pot_provider()
     log.info("PO token provider %s reachable=%s", POT_PROVIDER_URL, state["reachable"])
     if os.getenv("KEY_MANAGER_BOT_TOKEN", "").strip():
-        from key_manager_bot import build_application
-        KEY_MANAGER_APPLICATION = build_application()
-        await KEY_MANAGER_APPLICATION.initialize()
-        await KEY_MANAGER_APPLICATION.start()
-        await KEY_MANAGER_APPLICATION.updater.start_polling()
-        log.info("SMART API KEY MANAGER bot started")
+        if not KEY_MANAGER_ADMIN_TOKEN:
+            log.error("KEY_MANAGER_ADMIN_TOKEN is missing; Telegram key manager bot will not start")
+        else:
+            from key_manager_bot import build_application
+            KEY_MANAGER_APPLICATION = build_application()
+            await KEY_MANAGER_APPLICATION.initialize()
+            await KEY_MANAGER_APPLICATION.start()
+            await KEY_MANAGER_APPLICATION.updater.start_polling()
+            log.info("SMART API KEY MANAGER bot started")
 
 
 @app.on_event("shutdown")
