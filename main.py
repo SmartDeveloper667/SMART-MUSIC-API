@@ -24,7 +24,7 @@ from starlette.background import BackgroundTask
 APP_NAME = "SMART MUSIC API"
 API_KEY = os.getenv("API_KEY", "").strip()
 KEY_MANAGER_ADMIN_TOKEN = os.getenv("KEY_MANAGER_ADMIN_TOKEN", "").strip()
-API_KEYS_DB_PATH = Path(os.getenv("API_KEYS_DB_PATH", "/data/api_keys.db"))
+API_KEYS_DB_PATH = Path(os.getenv("API_KEYS_DB_PATH", "/app/data/api_keys.db"))
 COOKIES_FILE = Path(os.getenv("YOUTUBE_COOKIES_FILE", "/app/cookies.txt"))
 POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-ytdlp-pot-provider.railway.internal:4416").strip().rstrip("/")
 MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "250"))
