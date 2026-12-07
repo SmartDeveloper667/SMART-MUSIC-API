@@ -477,7 +477,28 @@ def download(
         raise
 
 
+KEY_MANAGER_APPLICATION = None
+
+
 @app.on_event("startup")
-def log_startup() -> None:
+async def log_startup() -> None:
+    global KEY_MANAGER_APPLICATION
     state = check_pot_provider()
     log.info("PO token provider %s reachable=%s", POT_PROVIDER_URL, state["reachable"])
+    if os.getenv("KEY_MANAGER_BOT_TOKEN", "").strip():
+        from key_manager_bot import build_application
+        KEY_MANAGER_APPLICATION = build_application()
+        await KEY_MANAGER_APPLICATION.initialize()
+        await KEY_MANAGER_APPLICATION.start()
+        await KEY_MANAGER_APPLICATION.updater.start_polling()
+        log.info("SMART API KEY MANAGER bot started")
+
+
+@app.on_event("shutdown")
+async def stop_key_manager_bot() -> None:
+    global KEY_MANAGER_APPLICATION
+    if KEY_MANAGER_APPLICATION is not None:
+        await KEY_MANAGER_APPLICATION.updater.stop()
+        await KEY_MANAGER_APPLICATION.stop()
+        await KEY_MANAGER_APPLICATION.shutdown()
+        KEY_MANAGER_APPLICATION = None
