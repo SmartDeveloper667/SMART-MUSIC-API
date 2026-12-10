@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 BOT_TOKEN = os.getenv("KEY_MANAGER_BOT_TOKEN", "").strip()
 API_BASE_URL = os.getenv("API_BASE_URL", "https://smart-music-api-production.up.railway.app").rstrip("/")
@@ -74,37 +74,102 @@ async def api(method: str, path: str, **kwargs):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await deny_if_not_admin(update):
         return
-    role = "OWNER" if is_owner(update) else "ADMIN"
-    help_text = (
-        f"🔐 SMART API KEY MANAGER [{role}]\n\n"
-        "/generate music - Generate Music Bot key\n"
-        "/generate chat - Generate Chat Bot key\n"
-        "/generate [label] - Generate custom key\n"
-        "/mykeys - List all keys\n"
-        "/delete KEY_ID - Revoke one key\n"
-        "/status - API status\n"
-    )
-    if is_owner(update):
-        help_text += (
-            "\n👑 OWNER COMMANDS\n"
-            "/addadmin USER_ID - Add an admin\n"
-            "/removeadmin USER_ID - Remove an admin\n"
-            "/admins - List admins\n"
-            "/deleteall - Revoke ALL generated keys"
-        )
-    else:
-        help_text += "\n⚠️ /deleteall and admin controls are Owner-only."
-    help_text += (
-        "\n\n👑 OWNER ID: 9256807263"
-        "\n👤 OWNER: @SMART_OPll"
-        "\n🌸 SMART BOY • SMART MUSIC"
-    )
-    keyboard = InlineKeyboardMarkup([
+def dashboard_keyboard(owner: bool = False):
+    rows = [
+        [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music"),
+         InlineKeyboardButton("💬 Generate Chat Key", callback_data="gen:chat")],
+        [InlineKeyboardButton("🔑 My Keys", callback_data="mykeys"),
+         InlineKeyboardButton("📡 API Status", callback_data="status")],
+        [InlineKeyboardButton("🗑️ Delete a Key", callback_data="delete")],
+    ]
+    if owner:
+        rows.extend([
+            [InlineKeyboardButton("➕ Add Admin", callback_data="addadmin"),
+             InlineKeyboardButton("➖ Remove Admin", callback_data="removeadmin")],
+            [InlineKeyboardButton("👥 Admin List", callback_data="admins")],
+            [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm")],
+        ])
+    rows.extend([
         [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll")],
         [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT")],
         [InlineKeyboardButton("📢 OFFICIAL CHANNEL", url="https://t.me/GIRLS_BOYS_DP_STYLISH")],
     ])
-    await update.effective_message.reply_text(help_text, reply_markup=keyboard)
+    return InlineKeyboardMarkup(rows)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await deny_if_not_admin(update):
+        return
+    role = "OWNER" if is_owner(update) else "ADMIN"
+    help_text = (
+        f"🔐 SMART API KEY MANAGER [{role}]\\n\\n"
+        "👇 Neeche buttons se sabhi kaam karein.\\n"
+        "Music/Chat keys isi API ke liye alag labels ke saath generate hongi."
+    )
+    await update.effective_message.reply_text(
+        help_text, reply_markup=dashboard_keyboard(is_owner(update))
+    )
+
+
+async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if not is_authorized(update):
+        return await query.message.reply_text("⛔ Access denied. Owner/Admin only.")
+    action = query.data or ""
+    if action in {"gen:music", "gen:chat"}:
+        label = "MUSIC BOT" if action.endswith("music") else "CHAT BOT"
+        try:
+            data = await api("POST", "/admin/keys", json={"label": label})
+            await query.message.reply_text(
+                f"✅ {label} API key created. Save it now; it is shown only once.\\n"
+                f"ID: {data['id']}\\nLabel: {html.escape(data['label'])}\\n\\n"
+                f"<code>{html.escape(data['api_key'])}</code>",
+                parse_mode="HTML"
+            )
+        except Exception:
+            log.exception("Key generation failed")
+            await query.message.reply_text("❌ Could not generate key. Check API URL and admin token.")
+    elif action == "mykeys":
+        await mykeys(update, context)
+    elif action == "status":
+        await status(update, context)
+    elif action == "delete":
+        context.user_data["pending_action"] = "delete"
+        await query.message.reply_text("🗑️ Revoke karne wali key ka KEY_ID bhejein.")
+    elif action in {"addadmin", "removeadmin"}:
+        if not is_owner(update):
+            return await query.message.reply_text("⛔ Owner only.")
+        context.user_data["pending_action"] = action
+        await query.message.reply_text("User ka Telegram numeric ID bhejein.")
+    elif action == "admins":
+        await list_admins(update, context)
+    elif action == "deleteall_confirm":
+        if not is_owner(update):
+            return await query.message.reply_text("⛔ Owner only.")
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Yes, revoke all", callback_data="deleteall_yes"),
+            InlineKeyboardButton("❌ Cancel", callback_data="home"),
+        ]])
+        await query.message.reply_text("⚠️ Sabhi generated keys revoke kar dein?", reply_markup=keyboard)
+    elif action == "deleteall_yes":
+        await delete_all(update, context)
+    elif action == "home":
+        await query.message.reply_text("🔐 SMART API KEY MANAGER", reply_markup=dashboard_keyboard(is_owner(update)))
+
+
+async def pending_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    action = context.user_data.pop("pending_action", None)
+    if not action or not update.effective_message:
+        return
+    value = (update.effective_message.text or "").strip()
+    context.args = [value]
+    if action == "delete":
+        await delete_key(update, context)
+    elif action == "addadmin":
+        await add_admin(update, context)
+    elif action == "removeadmin":
+        await remove_admin(update, context)
 
 
 async def add_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -243,6 +308,8 @@ def build_application():
     application.add_handler(CommandHandler("delete", delete_key))
     application.add_handler(CommandHandler("deleteall", delete_all))
     application.add_handler(CommandHandler("status", status))
+    application.add_handler(CallbackQueryHandler(button_handler))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, pending_text))
     return application
 
 
