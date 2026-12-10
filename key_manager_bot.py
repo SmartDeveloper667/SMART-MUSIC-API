@@ -77,8 +77,10 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     role = "OWNER" if is_owner(update) else "ADMIN"
     help_text = (
         f"🔐 SMART API KEY MANAGER [{role}]\n\n"
-        "/generate [label] - New API key\n"
-        "/mykeys - List keys\n"
+        "/generate music - Generate Music Bot key\n"
+        "/generate chat - Generate Chat Bot key\n"
+        "/generate [label] - Generate custom key\n"
+        "/mykeys - List all keys\n"
         "/delete KEY_ID - Revoke one key\n"
         "/status - API status\n"
     )
@@ -147,11 +149,17 @@ async def list_admins(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await deny_if_not_admin(update):
         return
-    label = " ".join(context.args)[:80] if context.args else "Telegram key"
+    requested = context.args[0].lower() if context.args else ""
+    if requested in {"music", "chat"}:
+        key_type = "MUSIC BOT" if requested == "music" else "CHAT BOT"
+        label = key_type
+    else:
+        label = " ".join(context.args)[:80] if context.args else "Telegram key"
+        key_type = "CUSTOM"
     try:
         data = await api("POST", "/admin/keys", json={"label": label})
         await update.effective_message.reply_text(
-            "✅ API key created. Save it now; it is shown only once.\n"
+            f"✅ {key_type} API key created. Save it now; it is shown only once.\n"
             f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
             f"<code>{html.escape(data['api_key'])}</code>",
             parse_mode="HTML"
