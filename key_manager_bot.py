@@ -86,6 +86,7 @@ def dashboard_keyboard(owner: bool = False):
         [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm", style="danger")],
     ])
     rows.extend([
+        [InlineKeyboardButton("⚡ POWERED BY SMART BOY", url="https://t.me/SMART_OPll", style="success")],
         [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll", style="primary")],
         [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT", style="success")],
         [InlineKeyboardButton("📢 OFFICIAL CHANNEL", url="https://t.me/GIRLS_BOYS_DP_STYLISH", style="primary")],
@@ -98,7 +99,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = (
         f"🔐 SMART API KEY MANAGER [{role}]\n\n"
         "👇 Neeche buttons se sabhi kaam karein.\n"
-        "Music/Chat keys isi API ke liye alag labels ke saath generate hongi."
+        "Music/Chat keys isi API ke liye alag labels ke saath generate hongi.\\n\\n"
+        "⚡ Powered by SMART BOY • @SMART_OPll"
     )
     await update.effective_message.reply_text(
         help_text, reply_markup=dashboard_keyboard(True)
