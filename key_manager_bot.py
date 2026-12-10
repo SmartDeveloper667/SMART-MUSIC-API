@@ -71,9 +71,6 @@ async def api(method: str, path: str, **kwargs):
         return response.json()
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if await deny_if_not_admin(update):
-        return
 def dashboard_keyboard(owner: bool = False):
     rows = [
         [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music", style="success"),
@@ -102,8 +99,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     role = "OWNER" if is_owner(update) else "ADMIN"
     help_text = (
-        f"🔐 SMART API KEY MANAGER [{role}]\\n\\n"
-        "👇 Neeche buttons se sabhi kaam karein.\\n"
+        f"🔐 SMART API KEY MANAGER [{role}]\n\n"
+        "👇 Neeche buttons se sabhi kaam karein.\n"
         "Music/Chat keys isi API ke liye alag labels ke saath generate hongi."
     )
     await update.effective_message.reply_text(
@@ -122,8 +119,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             data = await api("POST", "/admin/keys", json={"label": label})
             await query.message.reply_text(
-                f"✅ {label} API key created. Save it now; it is shown only once.\\n"
-                f"ID: {data['id']}\\nLabel: {html.escape(data['label'])}\\n\\n"
+                f"✅ {label} API key created. Save it now; it is shown only once.\n"
+                f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
                 f"<code>{html.escape(data['api_key'])}</code>",
                 parse_mode="HTML"
             )
