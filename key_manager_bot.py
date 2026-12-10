@@ -163,13 +163,36 @@ async def pending_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not action or not update.effective_message:
         return
     value = (update.effective_message.text or "").strip()
-    context.args = [value]
     if action == "delete":
-        await delete_key(update, context)
+        try:
+            data = await api("DELETE", "/admin/keys/" + value)
+            await update.effective_message.reply_text(f"✅ Key revoked: {data['revoked']}")
+        except httpx.HTTPStatusError as exc:
+            msg = "Key ID not found." if exc.response.status_code == 404 else "Request rejected."
+            await update.effective_message.reply_text("❌ " + msg)
+        except Exception:
+            log.exception("Key revoke failed")
+            await update.effective_message.reply_text("❌ Could not revoke key.")
     elif action == "addadmin":
-        await add_admin(update, context)
+        if not value.isdigit():
+            return await update.effective_message.reply_text("❌ Numeric Telegram ID bhejein.")
+        user_id = int(value)
+        if user_id == OWNER_ID:
+            return await update.effective_message.reply_text("Owner is already the highest role.")
+        admins = load_admins()
+        admins.add(user_id)
+        save_admins(admins)
+        await update.effective_message.reply_text(f"✅ Admin added: {user_id}")
     elif action == "removeadmin":
-        await remove_admin(update, context)
+        if not value.isdigit():
+            return await update.effective_message.reply_text("❌ Numeric Telegram ID bhejein.")
+        user_id = int(value)
+        admins = load_admins()
+        if user_id not in admins:
+            return await update.effective_message.reply_text("Admin ID not found.")
+        admins.remove(user_id)
+        save_admins(admins)
+        await update.effective_message.reply_text(f"✅ Admin removed: {user_id}")
 
 
 async def add_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
