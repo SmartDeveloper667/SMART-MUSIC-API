@@ -504,7 +504,7 @@ def download(
     x_api_key: str | None = Header(default=None),
     api_key: str | None = Query(default=None),
 ) -> FileResponse:
-    authorize(x_api_key, api_key)
+    authorize(x_api_key, api_key, required_type="music")
     # Keep the file until the response has been sent, then remove its temporary directory.
     persistent_dir = tempfile.mkdtemp(prefix="smart-music-file-")
     output = str(Path(persistent_dir) / "%(title).100B-%(id)s.%(ext)s")
