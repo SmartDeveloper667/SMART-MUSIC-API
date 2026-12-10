@@ -79,13 +79,12 @@ def dashboard_keyboard(owner: bool = False):
          InlineKeyboardButton("📡 API Status", callback_data="status", style="success")],
         [InlineKeyboardButton("🗑️ Delete a Key", callback_data="delete", style="danger")],
     ]
-    if owner:
-        rows.extend([
-            [InlineKeyboardButton("➕ Add Admin", callback_data="addadmin", style="success"),
-             InlineKeyboardButton("➖ Remove Admin", callback_data="removeadmin", style="danger")],
-            [InlineKeyboardButton("👥 Admin List", callback_data="admins", style="primary")],
-            [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm", style="danger")],
-        ])
+    rows.extend([
+        [InlineKeyboardButton("➕ Add Admin", callback_data="addadmin", style="success"),
+         InlineKeyboardButton("➖ Remove Admin", callback_data="removeadmin", style="danger")],
+        [InlineKeyboardButton("👥 Admin List", callback_data="admins", style="primary")],
+        [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm", style="danger")],
+    ])
     rows.extend([
         [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll", style="primary")],
         [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT", style="success")],
@@ -95,16 +94,14 @@ def dashboard_keyboard(owner: bool = False):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if await deny_if_not_admin(update):
-        return
-    role = "OWNER" if is_owner(update) else "ADMIN"
+    role = "OWNER" if is_owner(update) else ("ADMIN" if is_admin(update) else "PUBLIC")
     help_text = (
         f"🔐 SMART API KEY MANAGER [{role}]\n\n"
         "👇 Neeche buttons se sabhi kaam karein.\n"
         "Music/Chat keys isi API ke liye alag labels ke saath generate hongi."
     )
     await update.effective_message.reply_text(
-        help_text, reply_markup=dashboard_keyboard(is_owner(update))
+        help_text, reply_markup=dashboard_keyboard(True)
     )
 
 
