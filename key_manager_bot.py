@@ -76,23 +76,23 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 def dashboard_keyboard(owner: bool = False):
     rows = [
-        [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music"),
-         InlineKeyboardButton("💬 Generate Chat Key", callback_data="gen:chat")],
-        [InlineKeyboardButton("🔑 My Keys", callback_data="mykeys"),
-         InlineKeyboardButton("📡 API Status", callback_data="status")],
-        [InlineKeyboardButton("🗑️ Delete a Key", callback_data="delete")],
+        [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music", style="success"),
+         InlineKeyboardButton("💬 Generate Chat Key", callback_data="gen:chat", style="primary")],
+        [InlineKeyboardButton("🔑 My Keys", callback_data="mykeys", style="primary"),
+         InlineKeyboardButton("📡 API Status", callback_data="status", style="success")],
+        [InlineKeyboardButton("🗑️ Delete a Key", callback_data="delete", style="danger")],
     ]
     if owner:
         rows.extend([
-            [InlineKeyboardButton("➕ Add Admin", callback_data="addadmin"),
-             InlineKeyboardButton("➖ Remove Admin", callback_data="removeadmin")],
-            [InlineKeyboardButton("👥 Admin List", callback_data="admins")],
-            [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm")],
+            [InlineKeyboardButton("➕ Add Admin", callback_data="addadmin", style="success"),
+             InlineKeyboardButton("➖ Remove Admin", callback_data="removeadmin", style="danger")],
+            [InlineKeyboardButton("👥 Admin List", callback_data="admins", style="primary")],
+            [InlineKeyboardButton("⚠️ Revoke ALL Keys", callback_data="deleteall_confirm", style="danger")],
         ])
     rows.extend([
-        [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll")],
-        [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT")],
-        [InlineKeyboardButton("📢 OFFICIAL CHANNEL", url="https://t.me/GIRLS_BOYS_DP_STYLISH")],
+        [InlineKeyboardButton("👑 OWNER @SMART_OPll", url="https://t.me/SMART_OPll", style="primary")],
+        [InlineKeyboardButton("💬 SUPPORT GROUP", url="https://t.me/SMART_MUSIC_SUPPORT", style="success")],
+        [InlineKeyboardButton("📢 OFFICIAL CHANNEL", url="https://t.me/GIRLS_BOYS_DP_STYLISH", style="primary")],
     ])
     return InlineKeyboardMarkup(rows)
 
@@ -148,8 +148,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not is_owner(update):
             return await query.message.reply_text("⛔ Owner only.")
         keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Yes, revoke all", callback_data="deleteall_yes"),
-            InlineKeyboardButton("❌ Cancel", callback_data="home"),
+            InlineKeyboardButton("✅ Yes, revoke all", callback_data="deleteall_yes", style="danger"),
+            InlineKeyboardButton("❌ Cancel", callback_data="home", style="primary"),
         ]])
         await query.message.reply_text("⚠️ Sabhi generated keys revoke kar dein?", reply_markup=keyboard)
     elif action == "deleteall_yes":
