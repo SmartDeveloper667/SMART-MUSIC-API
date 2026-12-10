@@ -12,6 +12,8 @@ import os
 import re
 import tempfile
 import urllib.request
+
+import httpx
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -27,6 +29,8 @@ KEY_MANAGER_ADMIN_TOKEN = os.getenv("KEY_MANAGER_ADMIN_TOKEN", "").strip()
 API_KEYS_DB_PATH = Path(os.getenv("API_KEYS_DB_PATH", "/app/data/api_keys.db"))
 COOKIES_FILE = Path(os.getenv("YOUTUBE_COOKIES_FILE", "/app/cookies.txt"))
 POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-ytdlp-pot-provider.railway.internal:4416").strip().rstrip("/")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+CHAT_MODEL = os.getenv("CHAT_MODEL", "openrouter/auto").strip()
 MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "250"))
 MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024
 
@@ -90,8 +94,12 @@ def _db():
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS api_keys (
         id TEXT PRIMARY KEY, key_hash TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked INTEGER NOT NULL DEFAULT 0
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, revoked INTEGER NOT NULL DEFAULT 0,
+        key_type TEXT NOT NULL DEFAULT 'music'
     )""")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(api_keys)").fetchall()}
+    if "key_type" not in columns:
+        conn.execute("ALTER TABLE api_keys ADD COLUMN key_type TEXT NOT NULL DEFAULT 'music'")
     conn.commit()
     try:
         yield conn
@@ -107,13 +115,16 @@ def _key_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def _is_managed_key_valid(value: str) -> bool:
+def _managed_key_type(value: str) -> str | None:
     if not value:
-        return False
-    with _db() as conn:
-        rows = conn.execute("SELECT key_hash FROM api_keys WHERE revoked=0").fetchall()
+        return None
     digest = _key_hash(value)
-    return any(hmac.compare_digest(digest, row["key_hash"]) for row in rows)
+    with _db() as conn:
+        rows = conn.execute("SELECT key_hash, key_type FROM api_keys WHERE revoked=0").fetchall()
+    for row in rows:
+        if hmac.compare_digest(digest, row["key_hash"]):
+            return row["key_type"]
+    return None
 
 
 def _require_admin(token: str | None) -> None:
@@ -121,15 +132,16 @@ def _require_admin(token: str | None) -> None:
         raise HTTPException(status_code=403, detail="Key manager admin authentication failed")
 
 
-def authorize(x_api_key: str | None, api_key: str | None = None) -> None:
-    # Legacy key remains valid; newly generated keys are checked against the persistent registry.
+def authorize(x_api_key: str | None, api_key: str | None = None, required_type: str = "music") -> None:
     supplied_key = x_api_key or api_key or ""
-    if API_KEY and hmac.compare_digest(supplied_key, API_KEY):
+    if API_KEY and supplied_key and hmac.compare_digest(supplied_key, API_KEY):
         return
-    if _is_managed_key_valid(supplied_key):
+    actual_type = _managed_key_type(supplied_key)
+    if actual_type == required_type:
         return
-    if API_KEY:
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    if actual_type:
+        raise HTTPException(status_code=403, detail=f"This API key is for {actual_type}, not {required_type}")
+    raise HTTPException(status_code=401, detail="Invalid or missing API key")
 
 
 def validate_url(url: str) -> str:
@@ -377,22 +389,64 @@ def health() -> dict[str, Any]:
     }
 
 
+
+@app.post("/v1/chat/completions")
+async def chat_completions(payload: dict[str, Any], x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
+    authorize(x_api_key, required_type="chat")
+    if not OPENROUTER_API_KEY:
+        raise HTTPException(status_code=503, detail="Chat provider is not configured on this API")
+    messages = payload.get("messages")
+    if not isinstance(messages, list) or not messages:
+        raise HTTPException(status_code=400, detail="messages must be a non-empty array")
+    if payload.get("stream"):
+        raise HTTPException(status_code=400, detail="Streaming is not supported yet; set stream=false")
+    body: dict[str, Any] = {"model": str(payload.get("model") or CHAT_MODEL), "messages": messages}
+    for field in ("temperature", "top_p", "max_tokens", "stop", "frequency_penalty", "presence_penalty", "response_format"):
+        if field in payload:
+            body[field] = payload[field]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+            response = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json", "X-Title": "SMART Chat API"},
+                json=body,
+            )
+    except httpx.TimeoutException as exc:
+        raise HTTPException(status_code=504, detail="Chat provider timed out; please retry") from exc
+    except httpx.HTTPError as exc:
+        log.warning("Chat provider connection failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Chat provider is temporarily unavailable") from exc
+    if response.is_error:
+        log.warning("Chat provider returned HTTP %s", response.status_code)
+        if response.status_code in (401, 403):
+            raise HTTPException(status_code=502, detail="Chat provider authentication failed; check OPENROUTER_API_KEY")
+        if response.status_code == 429:
+            raise HTTPException(status_code=429, detail="Chat provider rate limit or quota reached")
+        raise HTTPException(status_code=502, detail="Chat provider request failed")
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Chat provider returned an invalid response") from exc
+
 @app.post("/admin/keys")
 def admin_create_key(payload: dict[str, Any], x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
     _require_admin(x_key_manager_token)
     label = str(payload.get("label") or "Telegram key").strip()[:80] or "Telegram key"
+    key_type = str(payload.get("key_type") or "music").strip().lower()
+    if key_type not in {"music", "chat"}:
+        raise HTTPException(status_code=400, detail="key_type must be 'music' or 'chat'")
     key = "smk_" + secrets.token_urlsafe(32)
     key_id = uuid.uuid4().hex[:12]
     with _db() as conn:
-        conn.execute("INSERT INTO api_keys (id, key_hash, label) VALUES (?, ?, ?)", (key_id, _key_hash(key), label))
-    return {"status": "ok", "id": key_id, "label": label, "api_key": key}
+        conn.execute("INSERT INTO api_keys (id, key_hash, label, key_type) VALUES (?, ?, ?, ?)", (key_id, _key_hash(key), label, key_type))
+    return {"status": "ok", "id": key_id, "label": label, "key_type": key_type, "api_key": key}
 
 
 @app.get("/admin/keys")
 def admin_list_keys(x_key_manager_token: str | None = Header(default=None)) -> dict[str, Any]:
     _require_admin(x_key_manager_token)
     with _db() as conn:
-        rows = conn.execute("SELECT id, label, created_at, revoked FROM api_keys ORDER BY created_at DESC").fetchall()
+        rows = conn.execute("SELECT id, label, key_type, created_at, revoked FROM api_keys ORDER BY created_at DESC").fetchall()
     return {"status": "ok", "keys": [dict(row) for row in rows]}
 
 
@@ -422,7 +476,7 @@ def info(
     x_api_key: str | None = Header(default=None),
     api_key: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    authorize(x_api_key, api_key)
+    authorize(x_api_key, api_key, required_type="music")
     return media_payload(extract(validate_url(url)))
 
 
