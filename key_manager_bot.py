@@ -99,7 +99,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = (
         f"🔐 SMART API KEY MANAGER [{role}]\n\n"
         "👇 Neeche buttons se sabhi kaam karein.\n"
-        "Music/Chat keys isi API ke liye alag labels ke saath generate hongi.\\n\\n"
+        "Music key media endpoints par aur Chat key /v1/chat/completions par chalegi.\\n\\n"
         "⚡ Powered by SMART BOY • @SMART_OPll"
     )
     await update.effective_message.reply_text(
@@ -116,7 +116,8 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if action in {"gen:music", "gen:chat"}:
         label = "MUSIC BOT" if action.endswith("music") else "CHAT BOT"
         try:
-            data = await api("POST", "/admin/keys", json={"label": label})
+            key_type = "music" if action.endswith("music") else "chat"
+            data = await api("POST", "/admin/keys", json={"label": label, "key_type": key_type})
             await query.message.reply_text(
                 f"✅ {label} API key created. Save it now; it is shown only once.\n"
                 f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
@@ -241,7 +242,7 @@ async def generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
         label = " ".join(context.args)[:80] if context.args else "Telegram key"
         key_type = "CUSTOM"
     try:
-        data = await api("POST", "/admin/keys", json={"label": label})
+        data = await api("POST", "/admin/keys", json={"label": label, "key_type": requested if requested in {"music", "chat"} else "music"})
         await update.effective_message.reply_text(
             f"✅ {key_type} API key created. Save it now; it is shown only once.\n"
             f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
@@ -264,7 +265,7 @@ async def mykeys(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines = ["🔑 API keys (plaintext is never stored):"]
         for item in rows:
             state = "REVOKED" if item["revoked"] else "ACTIVE"
-            lines.append(f"{item['id']} | {state} | {item['label']} | {item['created_at']}")
+            lines.append(f"{item['id']} | {state} | {item.get('key_type', 'music').upper()} | {item['label']} | {item['created_at']}")
         await update.effective_message.reply_text("\n".join(lines))
     except Exception:
         log.exception("Key listing failed")
