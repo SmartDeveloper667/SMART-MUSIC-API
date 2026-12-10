@@ -487,7 +487,7 @@ def stream(
     x_api_key: str | None = Header(default=None),
     api_key: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    authorize(x_api_key, api_key)
+    authorize(x_api_key, api_key, required_type="music")
     data = media_payload(extract(validate_url(url), audio_only=(type == "audio")))
     selected = data["audio_url"] if type == "audio" else data["video_url"]
     if not selected and data["requested_formats"]:
