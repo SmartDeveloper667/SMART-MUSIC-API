@@ -30,7 +30,9 @@ API_KEYS_DB_PATH = Path(os.getenv("API_KEYS_DB_PATH", "/app/data/api_keys.db"))
 COOKIES_FILE = Path(os.getenv("YOUTUBE_COOKIES_FILE", "/app/cookies.txt"))
 POT_PROVIDER_URL = os.getenv("YTDLP_POT_PROVIDER_URL", "http://bgutil-ytdlp-pot-provider.railway.internal:4416").strip().rstrip("/")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-CHAT_MODEL = os.getenv("CHAT_MODEL", "openrouter/auto").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+CHAT_PROVIDER = os.getenv("CHAT_PROVIDER", "openrouter").strip().lower()
+CHAT_MODEL = os.getenv("CHAT_MODEL", "gemini-3.5-flash-lite" if CHAT_PROVIDER == "gemini" else "openrouter/auto").strip()
 MAX_DOWNLOAD_MB = int(os.getenv("MAX_DOWNLOAD_MB", "250"))
 MAX_DOWNLOAD_BYTES = MAX_DOWNLOAD_MB * 1024 * 1024
 
@@ -393,24 +395,52 @@ def health() -> dict[str, Any]:
 @app.post("/v1/chat/completions")
 async def chat_completions(payload: dict[str, Any], x_api_key: str | None = Header(default=None)) -> dict[str, Any]:
     authorize(x_api_key, required_type="chat")
-    if not OPENROUTER_API_KEY:
-        raise HTTPException(status_code=503, detail="Chat provider is not configured on this API")
     messages = payload.get("messages")
     if not isinstance(messages, list) or not messages:
         raise HTTPException(status_code=400, detail="messages must be a non-empty array")
     if payload.get("stream"):
         raise HTTPException(status_code=400, detail="Streaming is not supported yet; set stream=false")
-    body: dict[str, Any] = {"model": str(payload.get("model") or CHAT_MODEL), "messages": messages}
-    for field in ("temperature", "top_p", "max_tokens", "stop", "frequency_penalty", "presence_penalty", "response_format"):
-        if field in payload:
-            body[field] = payload[field]
+    model = str(payload.get("model") or CHAT_MODEL)
+    if CHAT_PROVIDER == "gemini":
+        if not GEMINI_API_KEY:
+            raise HTTPException(status_code=503, detail="Gemini chat provider is not configured; set GEMINI_API_KEY")
+        system_parts = []
+        contents = []
+        for message in messages:
+            role = str(message.get("role") or "user")
+            content = message.get("content", "")
+            if isinstance(content, list):
+                content = " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+            content = str(content)
+            if role == "system":
+                system_parts.append(content)
+            else:
+                contents.append({"role": "model" if role == "assistant" else "user", "parts": [{"text": content}]})
+        if not contents:
+            raise HTTPException(status_code=400, detail="At least one user or assistant message is required")
+        gemini_body: dict[str, Any] = {"contents": contents}
+        if system_parts:
+            gemini_body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+        generation_config = {}
+        if "temperature" in payload: generation_config["temperature"] = payload["temperature"]
+        if "top_p" in payload: generation_config["topP"] = payload["top_p"]
+        if "max_tokens" in payload: generation_config["maxOutputTokens"] = payload["max_tokens"]
+        if generation_config: gemini_body["generationConfig"] = generation_config
+        endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        headers = {"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}
+    elif CHAT_PROVIDER == "openrouter":
+        if not OPENROUTER_API_KEY:
+            raise HTTPException(status_code=503, detail="OpenRouter chat provider is not configured; set OPENROUTER_API_KEY")
+        gemini_body = {"model": model, "messages": messages}
+        for field in ("temperature", "top_p", "max_tokens", "stop", "frequency_penalty", "presence_penalty", "response_format"):
+            if field in payload: gemini_body[field] = payload[field]
+        endpoint = "https://openrouter.ai/api/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json", "X-Title": "SMART Chat API"}
+    else:
+        raise HTTPException(status_code=503, detail="Unsupported CHAT_PROVIDER; use gemini or openrouter")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
-            response = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json", "X-Title": "SMART Chat API"},
-                json=body,
-            )
+            response = await client.post(endpoint, headers=headers, json=gemini_body)
     except httpx.TimeoutException as exc:
         raise HTTPException(status_code=504, detail="Chat provider timed out; please retry") from exc
     except httpx.HTTPError as exc:
@@ -419,12 +449,19 @@ async def chat_completions(payload: dict[str, Any], x_api_key: str | None = Head
     if response.is_error:
         log.warning("Chat provider returned HTTP %s", response.status_code)
         if response.status_code in (401, 403):
-            raise HTTPException(status_code=502, detail="Chat provider authentication failed; check OPENROUTER_API_KEY")
+            raise HTTPException(status_code=502, detail="Chat provider authentication failed; check provider API key")
         if response.status_code == 429:
             raise HTTPException(status_code=429, detail="Chat provider rate limit or quota reached")
-        raise HTTPException(status_code=502, detail="Chat provider request failed")
+        raise HTTPException(status_code=502, detail=f"Chat provider request failed with HTTP {response.status_code}")
     try:
-        return response.json()
+        data = response.json()
+        if CHAT_PROVIDER == "gemini":
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            answer = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+            if not answer:
+                raise HTTPException(status_code=502, detail="Gemini returned no text content")
+            return {"id": "smart-chat-" + uuid.uuid4().hex, "object": "chat.completion", "created": int(__import__("time").time()), "model": model, "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}]}
+        return data
     except ValueError as exc:
         raise HTTPException(status_code=502, detail="Chat provider returned an invalid response") from exc
 
