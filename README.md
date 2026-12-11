@@ -66,12 +66,15 @@ The Telegram key manager creates scoped keys:
 - A key of the wrong type receives HTTP 403. Existing keys are migrated as Music keys so current music integrations keep working.
 - The legacy `API_KEY` remains accepted for backward compatibility; use newly generated scoped keys for separation.
 
-The Chat endpoint uses OpenRouter. Add this variable to the **SMART MUSIC API Railway service** (not only the Telegram bot service):
+The Chat endpoint supports Google Gemini and OpenRouter. To use Gemini, add these variables to the **SMART MUSIC API Railway service**:
 
 ```env
-OPENROUTER_API_KEY=your_openrouter_api_key
-CHAT_MODEL=openrouter/auto
+CHAT_PROVIDER=gemini
+GEMINI_API_KEY=your_gemini_api_key
+CHAT_MODEL=gemini-3.5-flash-lite
 ```
+
+For OpenRouter instead, set `CHAT_PROVIDER=openrouter`, `OPENROUTER_API_KEY`, and `CHAT_MODEL=openrouter/auto`. Keep provider keys private. The API forwards requests without exposing the provider secret.
 
 Keep the provider key private. The API forwards chat requests to OpenRouter without exposing that provider secret. Streaming responses are not enabled; send `"stream": false`.
 
