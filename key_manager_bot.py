@@ -73,8 +73,7 @@ async def api(method: str, path: str, **kwargs):
 
 def dashboard_keyboard(owner: bool = False):
     rows = [
-        [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music", style="success"),
-         InlineKeyboardButton("💬 Generate Chat Key", callback_data="gen:chat", style="primary")],
+        [InlineKeyboardButton("🎵 Generate Music Key", callback_data="gen:music", style="success")],
         [InlineKeyboardButton("🔑 My Keys", callback_data="mykeys", style="primary"),
          InlineKeyboardButton("📡 API Status", callback_data="status", style="success")],
         [InlineKeyboardButton("🗑️ Delete a Key", callback_data="delete", style="danger")],
@@ -99,7 +98,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     help_text = (
         f"🔐 SMART API KEY MANAGER [{role}]\n\n"
         "👇 Neeche buttons se sabhi kaam karein.\n"
-        "Music key media endpoints par aur Chat key /v1/chat/completions par chalegi.\\n\\n"
+        "Music key media endpoints par chalegi. Chat Key generation filhaal band hai.\\n\\n"
         "⚡ Powered by SMART BOY • @SMART_OPll"
     )
     await update.effective_message.reply_text(
@@ -113,11 +112,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_authorized(update):
         return await query.message.reply_text("⛔ Access denied. Owner/Admin only.")
     action = query.data or ""
-    if action in {"gen:music", "gen:chat"}:
-        label = "MUSIC BOT" if action.endswith("music") else "CHAT BOT"
+    if action == "gen:music":
+        label = "MUSIC BOT"
         try:
-            key_type = "music" if action.endswith("music") else "chat"
-            data = await api("POST", "/admin/keys", json={"label": label, "key_type": key_type})
+            data = await api("POST", "/admin/keys", json={"label": label, "key_type": "music"})
             await query.message.reply_text(
                 f"✅ {label} API key created. Save it now; it is shown only once.\n"
                 f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
@@ -235,14 +233,16 @@ async def generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await deny_if_not_admin(update):
         return
     requested = context.args[0].lower() if context.args else ""
-    if requested in {"music", "chat"}:
-        key_type = "MUSIC BOT" if requested == "music" else "CHAT BOT"
-        label = key_type
+    if requested == "chat":
+        return await update.effective_message.reply_text("💬 Chat Key generation filhaal disabled hai.")
+    if requested == "music":
+        label = "MUSIC BOT"
+        key_type = "MUSIC BOT"
     else:
         label = " ".join(context.args)[:80] if context.args else "Telegram key"
         key_type = "CUSTOM"
     try:
-        data = await api("POST", "/admin/keys", json={"label": label, "key_type": requested if requested in {"music", "chat"} else "music"})
+        data = await api("POST", "/admin/keys", json={"label": label, "key_type": "music"})
         await update.effective_message.reply_text(
             f"✅ {key_type} API key created. Save it now; it is shown only once.\n"
             f"ID: {data['id']}\nLabel: {html.escape(data['label'])}\n\n"
